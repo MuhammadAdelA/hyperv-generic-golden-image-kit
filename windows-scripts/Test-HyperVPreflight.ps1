@@ -4,6 +4,7 @@ param(
     [string]$ExpectedNatPrefix,
     [string]$Gateway,
     [string]$ConfigPath,
+    [switch]$SkipConfig,
     [string]$NatName,
     [switch]$RequireNat,
     [switch]$Repair,
@@ -25,6 +26,7 @@ function Expand-PreflightPath {
 }
 
 function Resolve-PreflightConfigPath {
+    if ($SkipConfig) { return $null }
     if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) { return Expand-PreflightPath $ConfigPath }
     $localBase = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE 'AppData\Local' }
     $userConfig = Join-Path $localBase 'HyperVGoldenImage\New-GoldenVmInteractive.config.psd1'
@@ -71,6 +73,17 @@ function Test-IPv4InCidr {
 function New-CheckResult {
     param([string]$Check, [ValidateSet('Pass','Fail','Warning','Skipped')][string]$Status, [string]$Details)
     [PSCustomObject]@{ Check=$Check; Status=$Status; Details=$Details }
+}
+
+function Test-IPv4CidrContained {
+    param([string]$Subnet, [string]$Container)
+    try {
+        $network = ConvertTo-IPv4NetworkPrefix $Subnet
+        $containerNetwork = ConvertTo-IPv4NetworkPrefix $Container
+        if ([int]$network.Split('/')[1] -lt [int]$containerNetwork.Split('/')[1]) { return $false }
+        return Test-IPv4InCidr -Address $network.Split('/')[0] -Cidr $containerNetwork
+    }
+    catch { return $false }
 }
 
 $configFile = Resolve-PreflightConfigPath
@@ -166,7 +179,10 @@ $matchingNat = $null
 if (Get-Command Get-NetNat -ErrorAction SilentlyContinue) {
     $nats = @(Get-NetNat -ErrorAction SilentlyContinue)
     if (-not [string]::IsNullOrWhiteSpace($ExpectedNatPrefix)) {
-        $matchingNat = $nats | Where-Object InternalIPInterfaceAddressPrefix -eq $ExpectedNatPrefix | Select-Object -First 1
+        $matchingNat = $nats | Where-Object {
+            (Test-IPv4CidrContained -Subnet $ExpectedNatPrefix -Container $_.InternalIPInterfaceAddressPrefix) -and
+            ([string]::IsNullOrWhiteSpace($Gateway) -or (Test-IPv4InCidr -Address $Gateway -Cidr $_.InternalIPInterfaceAddressPrefix))
+        } | Select-Object -First 1
     }
     elseif (-not [string]::IsNullOrWhiteSpace($Gateway)) {
         $matchingNat = $nats | Where-Object { Test-IPv4InCidr -Address $Gateway -Cidr $_.InternalIPInterfaceAddressPrefix } | Select-Object -First 1
@@ -252,10 +268,12 @@ if ($Repair) {
 
         if ($repairCanContinue) {
             $sameNameNat = Get-NetNat -Name $NatName -ErrorAction SilentlyContinue
-            if ($sameNameNat -and $sameNameNat.InternalIPInterfaceAddressPrefix -ne $ExpectedNatPrefix) {
+            if ($sameNameNat -and -not (Test-IPv4CidrContained -Subnet $ExpectedNatPrefix -Container $sameNameNat.InternalIPInterfaceAddressPrefix)) {
                 throw "NetNat '$NatName' already exists with prefix $($sameNameNat.InternalIPInterfaceAddressPrefix). Repair will not modify or replace it."
             }
-            $samePrefixNat = Get-NetNat -ErrorAction SilentlyContinue | Where-Object InternalIPInterfaceAddressPrefix -eq $ExpectedNatPrefix | Select-Object -First 1
+            $samePrefixNat = Get-NetNat -ErrorAction SilentlyContinue | Where-Object {
+                Test-IPv4CidrContained -Subnet $ExpectedNatPrefix -Container $_.InternalIPInterfaceAddressPrefix
+            } | Select-Object -First 1
             if (-not $sameNameNat -and -not $samePrefixNat) {
                 if ($PSCmdlet.ShouldProcess("NetNat '$NatName' [$ExpectedNatPrefix]", 'Create')) {
                     New-NetNat -Name $NatName -InternalIPInterfaceAddressPrefix $ExpectedNatPrefix | Out-Null
@@ -265,6 +283,7 @@ if ($Repair) {
     }
 
     $verifyParameters = @{ PassThru=$true }
+    if ($SkipConfig) { $verifyParameters.SkipConfig=$true }
     if ($SwitchName) { $verifyParameters.SwitchName=$SwitchName }
     if ($ExpectedNatPrefix) { $verifyParameters.ExpectedNatPrefix=$ExpectedNatPrefix }
     if ($Gateway) { $verifyParameters.Gateway=$Gateway }

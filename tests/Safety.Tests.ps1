@@ -153,7 +153,7 @@ Describe 'Hyper-V preflight helpers' {
         $tokens = $null
         $errors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'windows-scripts\Test-HyperVPreflight.ps1'), [ref]$tokens, [ref]$errors)
-        foreach ($functionName in @('ConvertTo-IPv4NetworkPrefix', 'Test-IPv4InCidr')) {
+        foreach ($functionName in @('ConvertTo-IPv4NetworkPrefix', 'Test-IPv4InCidr', 'Test-IPv4CidrContained', 'Resolve-PreflightConfigPath')) {
             $definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName }, $true)
             . ([scriptblock]::Create($definition.Extent.Text))
         }
@@ -167,6 +167,20 @@ Describe 'Hyper-V preflight helpers' {
     It 'checks whether a gateway belongs to a NAT prefix' {
         (Test-IPv4InCidr -Address '192.168.200.1' -Cidr '192.168.200.0/24') | Should Be $true
         (Test-IPv4InCidr -Address '192.168.201.1' -Cidr '192.168.200.0/24') | Should Be $false
+    }
+
+    It 'accepts a covering NAT but rejects partial overlap and unrelated networks' {
+        (Test-IPv4CidrContained '192.168.201.0/24' '192.168.200.0/22') | Should Be $true
+        (Test-IPv4CidrContained '192.168.200.0/22' '192.168.200.0/22') | Should Be $true
+        (Test-IPv4CidrContained '192.168.200.0/21' '192.168.200.0/22') | Should Be $false
+        (Test-IPv4CidrContained '192.168.204.0/24' '192.168.200.0/22') | Should Be $false
+        (Test-IPv4CidrContained 'invalid' '192.168.200.0/22') | Should Be $false
+    }
+
+    It 'skips saved config when the caller supplies resolved settings' {
+        $SkipConfig = $true
+        $ConfigPath = 'Z:\missing-config.psd1'
+        (Resolve-PreflightConfigPath) | Should BeNullOrEmpty
     }
 
     It 'requires explicit repair mode and ShouldProcess approval for changes' {

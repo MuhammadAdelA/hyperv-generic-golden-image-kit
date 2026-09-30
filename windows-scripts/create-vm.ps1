@@ -344,7 +344,7 @@ function Invoke-IntegratedPreflight {
     param([string]$RepoRoot, [string]$SwitchName, [bool]$RequireNat, [AllowNull()][string]$StaticIpCidr, [AllowNull()][string]$Gateway)
     $preflightScript = Join-Path $RepoRoot 'windows-scripts\Test-HyperVPreflight.ps1'
     if (-not (Test-Path -LiteralPath $preflightScript)) { throw "Required project path not found: $preflightScript" }
-    $parameters = @{ SwitchName=$SwitchName; PassThru=$true }
+    $parameters = @{ SwitchName=$SwitchName; PassThru=$true; SkipConfig=$true }
     if ($RequireNat) {
         $parameters.RequireNat = $true
         $parameters.ExpectedNatPrefix = ConvertTo-IPv4NetworkPrefix $StaticIpCidr
