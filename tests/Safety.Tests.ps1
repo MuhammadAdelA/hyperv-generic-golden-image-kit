@@ -269,6 +269,47 @@ Describe 'Static IP reservation contract' {
     }
 }
 
+Describe 'Static IP registry round trip' {
+    BeforeAll {
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'windows-scripts\create-vm.ps1'), [ref]$tokens, [ref]$errors)
+        foreach ($functionName in @('Expand-IpAllocationEntries', 'Get-IpAllocations', 'Save-IpAllocation')) {
+            $definition = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName }, $true)
+            . ([scriptblock]::Create($definition.Extent.Text))
+        }
+        $script:registryFile = Join-Path $env:TEMP ("ip-registry-test-{0}.json" -f [guid]::NewGuid())
+        function Resolve-IpAllocationPath { return $script:registryFile }
+        function Write-Host { }
+    }
+
+    AfterAll {
+        if (Test-Path -LiteralPath $script:registryFile) { Remove-Item -LiteralPath $script:registryFile -Force }
+    }
+
+    It 'keeps a flat array when adding to an existing multi-entry registry' {
+        Set-Content -LiteralPath $script:registryFile -Encoding UTF8 -Value '[{"VmName":"a","IpAddress":"10.0.0.1"},{"VmName":"b","IpAddress":"10.0.0.2"}]'
+        Save-IpAllocation -VmName 'c' -StaticIpCidr '10.0.0.3/24' -SwitchName 's' -SeedDiskPath 'x'
+        $saved = Get-Content -Raw -LiteralPath $script:registryFile
+        ($saved -match '"value"') | Should Be $false
+        $entries = @(Get-IpAllocations)
+        $entries.Count | Should Be 3
+        (@($entries | Where-Object { $_.IpAddress -eq '10.0.0.3' })).Count | Should Be 1
+    }
+
+    It 'repairs a registry already wrapped as value and Count' {
+        Set-Content -LiteralPath $script:registryFile -Encoding UTF8 -Value '[{"value":[{"VmName":"a","IpAddress":"10.0.0.1"},{"VmName":"b","IpAddress":"10.0.0.2"}],"Count":2},{"VmName":"c","IpAddress":"10.0.0.3"}]'
+        $entries = @(Get-IpAllocations)
+        $entries.Count | Should Be 3
+        (@($entries | Where-Object { $_.VmName -eq 'b' })).Count | Should Be 1
+    }
+
+    It 'reads a single-object registry' {
+        Set-Content -LiteralPath $script:registryFile -Encoding UTF8 -Value '{"VmName":"a","IpAddress":"10.0.0.1"}'
+        @(Get-IpAllocations).Count | Should Be 1
+    }
+}
+
 Describe 'Guided network experience contract' {
     $wrapper = Get-Content -Raw -LiteralPath (Join-Path $repoRoot 'windows-scripts\create-vm.ps1')
 

@@ -201,13 +201,29 @@ function Resolve-IpAllocationPath {
     return (Join-Path (Resolve-DefaultDataRoot) 'state\ip-allocations.json')
 }
 
+function Expand-IpAllocationEntries {
+    # Windows PowerShell 5.1 emits a parsed JSON array as one pipeline object, and older
+    # registries may hold arrays serialized as {"value":[...],"Count":n}. Flatten both shapes.
+    param($Value)
+    foreach ($item in @($Value)) {
+        if ($null -eq $item) { continue }
+        if ($item -is [System.Array]) { Expand-IpAllocationEntries -Value $item; continue }
+        $names = @($item.PSObject.Properties | ForEach-Object { $_.Name })
+        if (($names -contains 'value') -and ($names -contains 'Count') -and -not ($names -contains 'VmName')) {
+            Expand-IpAllocationEntries -Value $item.value
+            continue
+        }
+        $item
+    }
+}
+
 function Get-IpAllocations {
     $path = Resolve-IpAllocationPath
     if (-not (Test-Path -LiteralPath $path)) { return @() }
     try {
         $content = Get-Content -LiteralPath $path -Raw
         if ([string]::IsNullOrWhiteSpace($content)) { return @() }
-        return @(ConvertFrom-Json -InputObject $content)
+        return @(Expand-IpAllocationEntries -Value (ConvertFrom-Json -InputObject $content))
     }
     catch { throw "Failed to read IP allocation registry: $path. $($_.Exception.Message)" }
 }

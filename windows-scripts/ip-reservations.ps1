@@ -12,11 +12,27 @@ if ([string]::IsNullOrWhiteSpace($env:USERPROFILE)) { throw 'USERPROFILE is unav
 $dataRoot = Join-Path $env:USERPROFILE 'HyperVGoldenImage-Data'
 $registryPath = Join-Path $dataRoot 'state\ip-allocations.json'
 
+function Expand-IpAllocationEntries {
+    # Windows PowerShell 5.1 emits a parsed JSON array as one pipeline object, and older
+    # registries may hold arrays serialized as {"value":[...],"Count":n}. Flatten both shapes.
+    param($Value)
+    foreach ($item in @($Value)) {
+        if ($null -eq $item) { continue }
+        if ($item -is [System.Array]) { Expand-IpAllocationEntries -Value $item; continue }
+        $names = @($item.PSObject.Properties | ForEach-Object { $_.Name })
+        if (($names -contains 'value') -and ($names -contains 'Count') -and -not ($names -contains 'VmName')) {
+            Expand-IpAllocationEntries -Value $item.value
+            continue
+        }
+        $item
+    }
+}
+
 function Get-Allocations {
     if (-not (Test-Path -LiteralPath $registryPath)) { return @() }
     $content = Get-Content -LiteralPath $registryPath -Raw
     if ([string]::IsNullOrWhiteSpace($content)) { return @() }
-    return @(ConvertFrom-Json -InputObject $content)
+    return @(Expand-IpAllocationEntries -Value (ConvertFrom-Json -InputObject $content))
 }
 
 function Enter-AllocationLock {
