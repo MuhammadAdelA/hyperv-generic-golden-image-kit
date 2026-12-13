@@ -44,6 +44,7 @@ param(
     [switch]$Auto,
     [switch]$NoPrompt,
     [switch]$ConfigureOnly,
+    [switch]$SkipAccessConfig,
     [switch]$GenerateSshKey
 )
 
@@ -1467,6 +1468,13 @@ try {
     Write-Host "  Get-VM -Name $vmName | Format-List Name, State, Status"
     Write-Host "  Get-VMNetworkAdapter -VMName $vmName | Format-List *"
     if ($useStaticFinal) {
+        if (-not $SkipAccessConfig) {
+            try {
+                & (Join-Path $repoRootFinal 'windows-scripts\Set-VmAccess.ps1') -VmName $vmName -Hostname $hostnameFinal -IpAddress ($staticIpCidrFinal -replace '/.*$', '') -AdminUser $adminUserFinal -SshPublicKeyPath $sshPublicKeyPathFinal
+                Write-Host "  ssh $vmName"
+            }
+            catch { Write-Warning "VM creation succeeded, but access setup failed: $($_.Exception.Message)" }
+        }
         Write-Host "  ssh -i $($sshPublicKeyPathFinal -replace '\.pub$','') $adminUserFinal@$($staticIpCidrFinal -replace '/.*$','')"
     }
     else {

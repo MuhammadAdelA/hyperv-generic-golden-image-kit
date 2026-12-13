@@ -77,6 +77,21 @@ Create or update the per-user configuration without creating a seed disk, VM, vi
 
 The wizard accepts an existing OpenSSH public key such as `%USERPROFILE%\.ssh\id_ed25519.pub`. If the selected path does not exist, it offers to create a new Ed25519 key pair without a passphrase. Existing private or public key files are never overwritten.
 
+After successful static-IP VM creation, the wizard checks Windows `hosts` and `%USERPROFILE%\.ssh\config` and adds managed access entries for the VM name and hostname. SSH uses the corresponding existing private key (the public-key path without `.pub`). Use `ssh <vm-name>` to connect. DHCP, seed-only and configuration-only runs do not write access entries; `-SkipAccessConfig` disables this step. Conflicting unmanaged entries are preserved with a warning. Existing files are backed up beside the original before changes. Re-running updates the project's own marked block without duplicating it. SSH entries are placed before wildcard defaults; configuration in existing `Include` files is preserved and is not inspected.
+
+To prepare access for an already-created VM, run PowerShell as Administrator:
+
+```powershell
+.\windows-scripts\Set-VmAccess.ps1 `
+  -VmName 'mailcow-lab-01' `
+  -Hostname 'mailcow-lab-01.itvillage.local' `
+  -IpAddress '192.168.201.102' `
+  -AdminUser 'ubuntu' `
+  -SshPublicKeyPath "$env:USERPROFILE\.ssh\id_ed25519.pub"
+```
+
+Add `-WhatIf` to preview access file updates. A hosts entry provides local name resolution only; it does not create a DNS record.
+
 To request key generation explicitly, including with `-NoPrompt`, provide the public-key destination and use:
 
 ```powershell

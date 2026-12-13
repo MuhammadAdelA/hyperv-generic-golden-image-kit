@@ -1,5 +1,38 @@
 $repoRoot = Split-Path -Parent $PSScriptRoot
 
+Describe 'VM access files' {
+    It 'creates access entries, updates them idempotently, and preserves conflicting entries' {
+        $accessDir = Join-Path $TestDrive 'access'
+        New-Item -ItemType Directory -Path $accessDir -Force | Out-Null
+        $hostsFile = Join-Path $accessDir 'hosts'
+        $sshFile = Join-Path $accessDir 'config'
+        $keyFile = Join-Path $accessDir 'key'
+        [IO.File]::WriteAllText($keyFile, 'test private key placeholder')
+        [IO.File]::WriteAllText($hostsFile, "127.0.0.1 localhost`r`n")
+        [IO.File]::WriteAllText($sshFile, "Host *`r`n    ServerAliveInterval 30`r`n")
+        $arguments = @{ VmName='access-vm'; Hostname='access-vm.example.test'; IpAddress='192.168.201.102'; AdminUser='ubuntu'; SshPublicKeyPath="$keyFile.pub"; HostsPath=$hostsFile; SshConfigPath=$sshFile }
+        $scriptPath = Join-Path $repoRoot 'windows-scripts\Set-VmAccess.ps1'
+        & $scriptPath @arguments -WhatIf
+        ([IO.File]::ReadAllText($hostsFile)) | Should Be "127.0.0.1 localhost`r`n"
+        & $scriptPath @arguments
+        $savedHosts = [IO.File]::ReadAllText($hostsFile)
+        $savedSsh = [IO.File]::ReadAllText($sshFile)
+        & $scriptPath @arguments
+        ([IO.File]::ReadAllText($hostsFile)) | Should Be $savedHosts
+        ([IO.File]::ReadAllText($sshFile)) | Should Be $savedSsh
+        ($savedSsh.IndexOf('Host access-vm')) | Should BeLessThan $savedSsh.IndexOf('Host *')
+        ($savedSsh -match 'IdentitiesOnly yes') | Should Be $true
+        $arguments.IpAddress = '192.168.201.103'
+        & $scriptPath @arguments
+        ([IO.File]::ReadAllText($hostsFile) -match '192.168.201.103') | Should Be $true
+        [IO.File]::WriteAllText($hostsFile, "192.168.201.99 access-vm`r`n")
+        [IO.File]::WriteAllText($sshFile, "Host access-vm`r`n    User existing`r`n")
+        & $scriptPath @arguments -WarningAction SilentlyContinue
+        ([IO.File]::ReadAllText($hostsFile)) | Should Be "192.168.201.99 access-vm`r`n"
+        ([IO.File]::ReadAllText($sshFile)) | Should Be "Host access-vm`r`n    User existing`r`n"
+    }
+}
+
 Describe 'PowerShell syntax' {
     It 'parses every PowerShell script without errors' {
         $files = Get-ChildItem -Path $repoRoot -Recurse -File -Filter '*.ps1'
